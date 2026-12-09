@@ -132,6 +132,7 @@ impl Privacy {
                 strict,
                 agent: ureq::Agent::config_builder()
                     .tls_config(download::tls_config()?)
+                    .max_redirects(0)
                     .timeout_global(Some(Duration::from_secs(5)))
                     .build()
                     .into(),
@@ -347,24 +348,25 @@ impl Instance {
                 self.report(
                     "warn",
                     &format!(
-                        "Couldn't process {value} in '{initiator}': {error:#}"
+                        "Couldn't process external URL in '{initiator}': {error:#}"
                     ),
                 )?;
                 return Ok(false);
             }
         };
-        // The original plugin returns immediately for inclusion patterns,
-        // before exclusions and the report-only switch are evaluated.
-        if !self.config.assets_include.is_empty() {
-            return media::matches(&remote.key, &self.config.assets_include);
-        }
-        if media::matches(&remote.key, &self.config.assets_exclude)? {
+        // Inclusion patterns override exclusions, but never permission to fetch.
+        let selected = if self.config.assets_include.is_empty() {
+            !media::matches(&remote.key, &self.config.assets_exclude)?
+        } else {
+            media::matches(&remote.key, &self.config.assets_include)?
+        };
+        if !selected {
             return Ok(false);
         }
         if !self.config.assets_fetch {
             self.report(
                 "warn",
-                &format!("External file: {value} in '{initiator}'"),
+                &format!("External file: [URL omitted] in '{initiator}'"),
             )?;
             return Ok(false);
         }
@@ -386,14 +388,14 @@ impl Instance {
                 continue;
             }
             let remote = RemoteUrl::parse(&value)?;
-            if !seen.insert(remote.key.clone()) {
+            if !seen.insert(remote.storage_key.clone()) {
                 continue;
             }
             let cell = self
                 .downloads
                 .lock()
                 .map_err(|_| anyhow!("privacy download cache was poisoned"))?
-                .entry(remote.key.clone())
+                .entry(remote.storage_key.clone())
                 .or_default()
                 .clone();
             let file = match cell.get_or_init(|| {
@@ -404,7 +406,7 @@ impl Instance {
                     self.report(
                         "warn",
                         &format!(
-                            "Couldn't retrieve {value} in '{via}': {error}"
+                            "Couldn't retrieve external file in '{via}': {error}"
                         ),
                     )?;
                     continue;
@@ -419,7 +421,7 @@ impl Instance {
                     pending.push_back((link.value, file.path.to_string()));
                 }
             }
-            graph.insert(remote.key, file);
+            graph.insert(remote.storage_key, file);
         }
         Ok(graph)
     }
@@ -555,7 +557,7 @@ fn hostname(value: &str) -> Option<String> {
 fn downloaded<'a>(
     graph: &'a BTreeMap<String, Downloaded>, value: &str,
 ) -> Option<&'a Downloaded> {
-    graph.get(&RemoteUrl::parse(value).ok()?.key)
+    graph.get(&RemoteUrl::parse(value).ok()?.storage_key)
 }
 
 fn asset_key(instance: usize, path: &SitePath) -> Result<Key<Id>> {

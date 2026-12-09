@@ -1425,7 +1425,7 @@ def _shim_include_markdown(config: dict[str, Any]) -> None:
         "restrict_base_path": False,
         "check_paths": True,
         "encoding": options.get("encoding", "utf-8"),
-        "url_download": options.get("include_from_url", True),
+        "url_download": options.get("include_from_url", False),
         "dedent_subsections": options.get("dedent", False),
     }
     for key, value in defaults.items():
@@ -2285,7 +2285,7 @@ def _normalize_privacy(value: dict[str, Any], name: str) -> dict[str, Any]:
         "log": True,
         "log_level": "info",
         "assets": True,
-        "assets_fetch": True,
+        "assets_fetch": False,
         "assets_fetch_dir": "assets/external",
         "assets_include": [],
         "assets_exclude": [],

@@ -444,7 +444,7 @@ def test_remote_nested_includes(
         return [outer] if url.endswith("outer.md") else ["Remote content"]
 
     # Network access is replaced after Snippets initializes its download cache.
-    md = _markdown(tmp_path)
+    md = _markdown(tmp_path, {"include_from_url": True})
     native = _native_markdown(tmp_path)
     monkeypatch.setattr(SnippetPreprocessor, "download", download)
 
@@ -515,10 +515,11 @@ def test_missing_files_fail(tmp_path: Path) -> None:
         md.convert('{% include "missing.md" %}')
 
 
+@pytest.mark.parametrize("options", [{}, {"include_from_url": False}])
 def test_remote_includes_can_be_disabled(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, options: dict[str, Any]
 ) -> None:
-    md = _markdown(tmp_path, {"include_from_url": False})
+    md = _markdown(tmp_path, options)
 
     def download(_self: SnippetPreprocessor, _url: str) -> list[str]:
         pytest.fail("Downloads must remain disabled")

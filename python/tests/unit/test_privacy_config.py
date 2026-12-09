@@ -55,7 +55,7 @@ def test_material_aliases_and_ordered_instances() -> None:
         "privacy/links",
     ]
     defaults = instances[0]["config"]
-    assert defaults["assets_fetch"] is True
+    assert defaults["assets_fetch"] is False
     assert defaults["assets_fetch_dir"] == "assets/external"
     assert defaults["cache_dir"] == ".cache/plugin/privacy"
     assert defaults["links_noopener"] is True

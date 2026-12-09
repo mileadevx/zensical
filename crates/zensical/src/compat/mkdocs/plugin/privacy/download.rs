@@ -41,10 +41,11 @@ use crate::path::SitePath;
 
 use super::Instance;
 
-/// A URL's query-sensitive identity, independent of its scheme and fragment.
+/// A URL with a compatibility selector and a scheme-sensitive storage identity.
 #[derive(Debug)]
 pub(super) struct RemoteUrl {
     pub key: String,
+    pub storage_key: String,
     request: String,
 }
 
@@ -109,6 +110,16 @@ impl RemoteUrl {
     pub fn parse(value: &str) -> Result<Self> {
         let uri = parse_url(value).context("invalid external URL")?;
         let authority = uri.authority().context("external URL has no host")?;
+        ensure!(
+            !authority.to_string().contains('@'),
+            "URL credentials are forbidden"
+        );
+        ensure!(
+            uri.scheme().is_none_or(|scheme| matches!(
+                scheme.as_str().to_ascii_lowercase().as_str(), "http" | "https"
+            )),
+            "unsupported external URL scheme"
+        );
         let mut components = Vec::new();
         for component in uri.path().as_str().split('/') {
             match component {
@@ -152,11 +163,19 @@ impl RemoteUrl {
         let encoded = uri.to_string();
         let request = encoded.split('#').next().unwrap_or(&encoded);
         let request = if request.starts_with("//") {
-            format!("http:{request}")
+            format!("https:{request}")
         } else {
             request.to_owned()
         };
-        Ok(Self { key, request })
+        // The compatibility selector is lossy (e.g. hidden names, short query
+        // hashes). Never use it alone as a cache or output identity.
+        let digest = format!("{:x}", Sha256::digest(request.as_bytes()));
+        let storage_key = format!("{digest}/{key}");
+        Ok(Self {
+            key,
+            storage_key,
+            request,
+        })
     }
 }
 
@@ -204,7 +223,7 @@ impl Instance {
     /// Raw cache entries are reused independently of patched output bytes.
     pub(super) fn fetch(&self, remote: &RemoteUrl) -> Result<Downloaded> {
         let identity =
-            format!("{}/{}", self.config.assets_fetch_dir, remote.key);
+            format!("{}/{}", self.config.assets_fetch_dir, remote.storage_key);
         let digest = format!("{:x}", Sha256::digest(identity.as_bytes()));
         let metadata_path =
             self.cache.join(".metadata").join(format!("{digest}.json"));
@@ -223,11 +242,16 @@ impl Instance {
         let _permit = self.limit.acquire()?;
         self.report(
             "info",
-            &format!("Downloading external file: {}", remote.request),
+            "Downloading external file (URL omitted)",
         )?;
         let mut response = self.agent.get(&remote.request)
             .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/98.0.4758.102 Safari/537.36")
             .call().context("external asset request failed")?;
+        ensure!(
+            response.status().is_success(),
+            "external asset response was not successful: {}",
+            response.status()
+        );
         let mime = response
             .headers()
             .get("content-type")
@@ -237,7 +261,7 @@ impl Instance {
             .next()
             .unwrap_or("")
             .to_owned();
-        let decoded = percent_decode_str(&remote.key).decode_utf8()?;
+        let decoded = percent_decode_str(&remote.storage_key).decode_utf8()?;
         let mut path = format!("{}/{decoded}", self.config.assets_fetch_dir);
         let extension = match mime.as_str() {
             "application/javascript" | "text/javascript" => ".js",
@@ -352,12 +376,34 @@ mod tests {
         .unwrap();
 
         assert_eq!(light.key, dark.key);
+        assert_ne!(light.storage_key, dark.storage_key);
+        let same = RemoteUrl::parse(
+            "https://example.com/a/../.hidden/image.svg?size=2#dark",
+        )
+        .unwrap();
+        assert_eq!(light.storage_key, same.storage_key);
         assert_eq!(
             light.key,
             format!(
                 "example.com/_hidden/image.{}.svg",
                 &sha1_smol::Sha1::from("size=2").digest().to_string()[..8]
             )
+        );
+    }
+
+    #[test]
+    fn storage_identity_separates_lossy_selectors() {
+        let hidden = RemoteUrl::parse("https://example.com/.hidden/a.js").unwrap();
+        let visible = RemoteUrl::parse("https://example.com/_hidden/a.js").unwrap();
+        assert_eq!(hidden.key, visible.key);
+        assert_ne!(hidden.storage_key, visible.storage_key);
+        let relative = RemoteUrl::parse("//example.com/a.js").unwrap();
+        let https = RemoteUrl::parse("https://example.com/a.js").unwrap();
+        let http = RemoteUrl::parse("http://example.com/a.js").unwrap();
+        assert_eq!(relative.storage_key, https.storage_key);
+        assert_ne!(http.storage_key, https.storage_key);
+        assert!(
+            RemoteUrl::parse("https://user:password@example.com/a.js").is_err()
         );
     }
 

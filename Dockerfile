@@ -98,8 +98,14 @@ RUN pip install --no-cache-dir --no-deps /dist/*.whl \
     && pip check \
     && rm -rf /dist
 
-# Set working directory and expose preview server port.
+# Run the final image without root privileges.
+RUN addgroup -S -g 10001 zensical \
+    && adduser -S -D -u 10001 -G zensical -h /home/zensical zensical \
+    && mkdir -p /docs \
+    && chown zensical:zensical /docs
+ENV HOME=/home/zensical
 WORKDIR /docs
+USER 10001:10001
 EXPOSE 8000
 
 # Start the preview server by default; callers can select build or another user.

@@ -48,7 +48,7 @@ class IncludeMarkdownConfig:
     encoding: str = "utf-8"
     preserve_includer_indent: bool = True
     dedent: bool = False
-    include_from_url: bool = True
+    include_from_url: bool = False
     directives: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:

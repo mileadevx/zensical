@@ -84,6 +84,8 @@ impl Fonts {
     /// Creates a resolver rooted in one instance cache directory.
     pub fn new(cache: PathBuf) -> Self {
         let config = ureq::Agent::config_builder()
+            .https_only(true)
+            .max_redirects(0)
             .timeout_global(Some(Duration::from_secs(30)))
             .build();
         Self {
@@ -156,6 +158,9 @@ impl Fonts {
                 });
             }
         };
+        if !response.status().is_success() {
+            bail!("Google Fonts manifest request returned {}", response.status());
+        }
         let manifest = response
             .body_mut()
             .with_config()
@@ -178,6 +183,9 @@ impl Fonts {
                 self.agent.get(url).call().with_context(|| {
                     format!("failed to download font from {url}")
                 })?;
+            if !response.status().is_success() {
+                bail!("Google Fonts download returned {}", response.status());
+            }
             let data = response
                 .body_mut()
                 .with_config()

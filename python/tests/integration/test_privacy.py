@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import ssl
 import threading
@@ -56,6 +57,11 @@ def remote(request: pytest.FixtureRequest) -> Any:
                 self.send_error(404)
                 return
             mime, body = responses[self.path]
+            if mime == "redirect":
+                self.send_response(302)
+                self.send_header("Location", body.decode())
+                self.end_headers()
+                return
             self.send_response(200)
             self.send_header("Content-Type", mime)
             self.end_headers()
@@ -104,6 +110,7 @@ def _project(
 <script src="{{ script.path | url }}"></script>{% endfor %}
 </head><body>{{ page.content }}</body></html>""")
     privacy = {
+        "assets_fetch": True,
         "assets_include": [urlsplit(origin).netloc + "/*"],
         **(options or {}),
     }
@@ -214,6 +221,7 @@ def test_recursively_patches_remote_and_local_media_before_minify_hashing(
             "plugins": [
                 {
                     "privacy": {
+                        "assets_fetch": True,
                         "assets_include": [
                             origin.removeprefix("http://") + "/*"
                         ]
@@ -249,7 +257,9 @@ def test_recursively_patches_remote_and_local_media_before_minify_hashing(
         "/data.json": 1,
     }
     remote_css = next((tmp_path / "site/assets/external").rglob("fonts.css"))
-    assert 'url("font.woff2")' in remote_css.read_text()
+    font = next((tmp_path / "site/assets/external").rglob("font.woff2"))
+    relative = Path(os.path.relpath(font, remote_css.parent)).as_posix()
+    assert f'url("{relative}")' in remote_css.read_text()
     assert origin not in remote_css.read_text()
     remote_js = next((tmp_path / "site/assets/external").rglob("dependency.js"))
     data = next((tmp_path / "site/assets/external").rglob("data.json"))
@@ -340,8 +350,10 @@ document.head.appendChild(link);
 
     # Font URLs are still resolved relative to the downloaded stylesheet.
     stylesheet = next(site.rglob("dependency.css"))
-    assert 'url("font.woff2")' in stylesheet.read_text()
-    assert (stylesheet.parent / "font.woff2").is_file()
+    font = next(site.rglob("font.woff2"))
+    relative = Path(os.path.relpath(font, stylesheet.parent)).as_posix()
+    assert f'url("{relative}")' in stylesheet.read_text()
+    assert (stylesheet.parent / relative).is_file()
     assert requests == {
         **({"/loader.js": 1} if source == "remote" else {}),
         "/dependency.js": 1,
@@ -382,15 +394,19 @@ def test_disabled_fetching_preserves_urls_without_requests(
     assert not requests
 
 
+@pytest.mark.parametrize("include", [False, True])
 def test_report_only_warns_and_fails_in_strict_mode(
-    tmp_path: Path, remote: Any, capfd: pytest.CaptureFixture[str]
+    tmp_path: Path, remote: Any, capfd: pytest.CaptureFixture[str], include: bool
 ) -> None:
     origin, _responses, requests = remote
     config = _project(
         tmp_path,
         origin,
         f"![Image]({origin}/image.png)",
-        {"assets_fetch": False, "assets_include": []},
+        {
+            "assets_fetch": False,
+            "assets_include": [urlsplit(origin).netloc + "/*"] if include else [],
+        },
     )
 
     _build(config)
@@ -401,6 +417,16 @@ def test_report_only_warns_and_fails_in_strict_mode(
 
     with pytest.raises(RuntimeError, match="strict"):
         _build(config, strict=True)
+
+
+def test_redirect_is_not_followed(tmp_path: Path, remote: Any) -> None:
+    origin, responses, requests = remote
+    responses["/redirect.png"] = ("redirect", (origin + "/target.png").encode())
+    responses["/target.png"] = ("image/png", b"not fetched")
+    config = _project(tmp_path, origin, f"![Image]({origin}/redirect.png)")
+    _build(config)
+    assert requests == {"/redirect.png": 1}
+    assert _attribute(_soup(tmp_path), "img", "src") == origin + "/redirect.png"
 
 
 def test_failed_download_keeps_original_url_and_reports_warning(
@@ -508,11 +534,11 @@ def test_include_patterns_take_precedence_like_material(
         f"![Image]({origin}/image.png)",
         {
             "assets_exclude": ["*"],
-            "assets_fetch": False,
+            "assets_fetch": True,
         },
     )
 
-    # Material returns an inclusion match before evaluating either option.
+    # Inclusion overrides exclusions only when fetching is enabled.
     _build(config)
 
     assert origin not in _attribute(_soup(tmp_path), "img", "src")
@@ -532,6 +558,7 @@ def test_named_instances_keep_distinct_asset_settings_and_link_order(
             "plugins": [
                 {
                     "material/privacy/images": {
+                        "assets_fetch": True,
                         "assets_include": [
                             origin.removeprefix("http://") + "/*"
                         ],
@@ -600,16 +627,20 @@ def test_same_hostname_assets_are_preserved_and_links_can_be_disabled(
     assert not requests
 
 
+@pytest.mark.parametrize("remote", ["https"], indirect=True)
 def test_extensionless_font_stylesheets_and_protocol_relative_urls(
-    tmp_path: Path, remote: Any
+    tmp_path: Path, remote: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    for name in CA_BUNDLE_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("SSL_CERT_FILE", str(TLS_FIXTURES / "ca.pem"))
     origin, responses, requests = remote
     responses["/css?family=Font&display=swap"] = (
         "text/css; charset=utf-8",
         f"@font-face {{ src: url({origin}/font.woff2); }}".encode(),
     )
     responses["/font.woff2"] = ("font/woff2", b"font")
-    protocol_relative = origin.removeprefix("http:")
+    protocol_relative = origin.removeprefix("https:")
     config = _project(
         tmp_path,
         origin,
@@ -626,7 +657,9 @@ def test_extensionless_font_stylesheets_and_protocol_relative_urls(
     assert soup.find("link", rel="preconnect") is None
     assert _attribute(soup, "link[rel=stylesheet]", "href").endswith(".css")
     stylesheet = next((tmp_path / "site/assets/external").rglob("*.css"))
-    assert "url(font.woff2)" in stylesheet.read_text()
+    font = next((tmp_path / "site/assets/external").rglob("font.woff2"))
+    relative = Path(os.path.relpath(font, stylesheet.parent)).as_posix()
+    assert f"url({relative})" in stylesheet.read_text()
     assert requests == {"/css?family=Font&display=swap": 1, "/font.woff2": 1}
 
 

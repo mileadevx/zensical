@@ -166,7 +166,14 @@ def new_project(directory: str | None, **kwargs: Any) -> None:  # noqa: ARG001
             dest_file = working_dir / rel_path
             if not dest_file.exists():
                 dest_file.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(src_file, dest_file)
+                if rel_path.as_posix() == ".github/workflows/docs.yml":
+                    template = src_file.read_text(encoding="utf-8")
+                    dest_file.write_text(
+                        template.replace("__ZENSICAL_VERSION__", version()),
+                        encoding="utf-8",
+                    )
+                else:
+                    shutil.copyfile(src_file, dest_file)
 
 
 # ----------------------------------------------------------------------------
