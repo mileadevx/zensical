@@ -46,7 +46,7 @@ jobs:
     name: Build and push
     permissions:
       contents: read
-    runs-on: ubuntu-26.04
+    runs-on: [self-hosted, linux, x64]
     timeout-minutes: 120
     environment: dockerhub
     env:
