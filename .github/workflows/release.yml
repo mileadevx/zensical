@@ -72,7 +72,7 @@ jobs:
       - build
     permissions:
       contents: write
-    runs-on: ubuntu-26.04
+    runs-on: [self-hosted, linux, x64]
     timeout-minutes: 60
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -119,7 +119,7 @@ jobs:
     needs: tag
     permissions:
       contents: write
-    runs-on: ubuntu-26.04
+    runs-on: [self-hosted, linux, x64]
     timeout-minutes: 60
     env:
       GH_REPO: ${{ github.repository }}
@@ -201,7 +201,7 @@ jobs:
       - release
     permissions:
       id-token: write
-    runs-on: ubuntu-26.04
+    runs-on: [self-hosted, linux, x64]
     timeout-minutes: 60
     environment:
       name: pypi
@@ -239,7 +239,7 @@ jobs:
       - publish
     permissions:
       contents: write
-    runs-on: ubuntu-26.04
+    runs-on: [self-hosted, linux, x64]
     timeout-minutes: 60
     env:
       GH_REPO: ${{ github.repository }}
